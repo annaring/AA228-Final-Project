@@ -21,9 +21,9 @@ Usage:
     python greedy_comparison.py --maps 20
 
 Outputs:
-    greedy_comparison_runs.csv     one row per (map, policy) run
-    greedy_comparison_paired.csv   one row per map, both policies side by side
-    greedy_comparison.png          cumulative diamonds vs. blocks mined
+    results/greedy_comparison_runs.csv     one row per (map, policy) run
+    results/greedy_comparison_paired.csv   one row per map, both policies side by side
+    results/greedy_comparison.png          cumulative diamonds vs. blocks mined
 """
 
 import argparse
@@ -50,6 +50,7 @@ LABELS = {"forward_search": "Forward search (depth 3)", "greedy": "Greedy"}
 COLORS = {"forward_search": "#257de0", "greedy": "#f47230"}
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+RESULTS = os.path.join(HERE, "results")  # all outputs go here
 
 
 # ------------------------------------------------------------------ load model
@@ -279,6 +280,7 @@ def main():
                         help="parallel processes (default: all CPU cores)")
     args = parser.parse_args()
 
+    os.makedirs(RESULTS, exist_ok=True)
     maps, skipped = make_maps(args.maps)
     print(f"{len(maps)} maps (skipped {skipped} RNG seeds that crash seed_creator)")
     jobs = [(s, w, p) for s, w in maps for p in POLICIES]
@@ -293,11 +295,11 @@ def main():
                 print(f"  {i}/{len(jobs)} done", flush=True)
     print(f"done in {time.perf_counter() - start:.0f}s")
 
-    write_csv(os.path.join(HERE, "greedy_comparison_runs.csv"),
+    write_csv(os.path.join(RESULTS, "greedy_comparison_runs.csv"),
               [{k: v for k, v in r.items() if k != "curve"} for r in results])
     paired = report(results)
-    write_csv(os.path.join(HERE, "greedy_comparison_paired.csv"), paired)
-    plot(results, os.path.join(HERE, "greedy_comparison.png"))
+    write_csv(os.path.join(RESULTS, "greedy_comparison_paired.csv"), paired)
+    plot(results, os.path.join(RESULTS, "greedy_comparison.png"))
 
 
 if __name__ == "__main__":
