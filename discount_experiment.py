@@ -14,7 +14,7 @@ Usage:
 
 Outputs:
     discount_results.csv   one row per (map, gamma) run
-    discount_results.png   % of available diamonds found vs gamma (mean +/- SE)
+    discount_results.png   % of available diamonds found vs gamma (mean over maps)
 """
 
 import argparse
@@ -148,51 +148,60 @@ def run_episode(job):
 # ------------------------------------------------------------------ reporting
 
 def summarize(results, gammas):
-    def mean_se(values):
+    def mean(values):
         v = np.array(values, dtype=float)
-        v = v[~np.isnan(v)]
-        se = v.std(ddof=1) / np.sqrt(len(v)) if len(v) > 1 else 0.0
-        return v.mean(), se
+        return v[~np.isnan(v)].mean()
 
     print()
-    header = f"{'gamma':>6} | {'diamonds':>13} | {'% found':>13} | {'blocks mined':>13} | {'moves':>13}"
+    header = f"{'gamma':>6} | {'diamonds':>8} | {'% found':>8} | {'blocks mined':>12} | {'moves':>6}"
     print(header)
     print("-" * len(header))
     summary = []
     for g in gammas:
         rows = [r for r in results if r["gamma"] == g]
-        stats = {k: mean_se([r[k] for r in rows])
+        stats = {k: mean([r[k] for r in rows])
                  for k in ("diamonds", "pct_found", "blocks_mined", "moves")}
         summary.append((g, stats))
-        print(f"{g:>6} | " + " | ".join(f"{m:6.2f} ± {s:4.2f}" for m, s in stats.values()))
-    print("\n(mean ± standard error over", len(results) // len(gammas), "maps)")
+        print(f"{g:>6} | {stats['diamonds']:8.2f} | {stats['pct_found']:8.1f} | "
+              f"{stats['blocks_mined']:12.1f} | {stats['moves']:6.1f}")
+    print("\n(means over", len(results) // len(gammas), "maps)")
     return summary
 
 
 def plot(summary, depth, num_maps, path):
     gammas = [g for g, _ in summary]
-    means = [s["pct_found"][0] for _, s in summary]
-    ses = [s["pct_found"][1] for _, s in summary]
+    means = [s["pct_found"] for _, s in summary]
+
+    # match the paper's LaTeX font (Computer Modern, bundled with matplotlib)
+    plt.rcParams.update({
+        "font.family": "serif",
+        "font.serif": ["cmr10"],
+        "mathtext.fontset": "cm",
+        "axes.formatter.use_mathtext": True,
+        "axes.unicode_minus": False,
+    })
+
+    plt.rcParams.update({"font.size": 8})
 
     # evenly spaced positions so values bunched near 1 (0.9, 0.95, 0.99) stay readable
+    # styled to match the reward sensitivity plots: one column wide, title on the left
     xs = np.arange(len(gammas))
-    fig, ax = plt.subplots(figsize=(6, 4), facecolor="white")
-    ax.errorbar(xs, means, yerr=ses, color="#257de0", linewidth=2,
-                marker="o", markersize=8, capsize=4, elinewidth=1.5)
+    fig, ax = plt.subplots(figsize=(3.4, 2.3), facecolor="white")
+    ax.plot(xs, means, color="#257de0", linewidth=1.5, marker="o", markersize=3.5)
     ax.set_xlabel("Discount factor $\\gamma$", color="#191919")
     ax.set_ylabel("Available diamonds found (%)", color="#191919")
-    ax.set_title(f"Effect of discount factor (depth {depth}, {num_maps} maps)",
-                 color="#191919")
+    ax.set_title("Effect of discount factor", color="#191919", loc="left", fontsize=9)
     ax.set_xticks(xs, [f"{g:g}" for g in gammas])
-    ax.tick_params(colors="#666666")
-    ax.grid(axis="y", color="#e5e5e5", linewidth=0.8)
+    ax.set_ylim(0, 100)
+    ax.tick_params(colors="#333333")
+    ax.grid(axis="y", color="#e5e5e5", linewidth=0.6)
     ax.set_axisbelow(True)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     for side in ("left", "bottom"):
         ax.spines[side].set_color("#999999")
-    fig.tight_layout()
-    fig.savefig(path, dpi=200)
+    fig.tight_layout(pad=0.3)
+    fig.savefig(path, dpi=300, bbox_inches="tight", pad_inches=0.02)
     print("saved plot to", path)
 
 
