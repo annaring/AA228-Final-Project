@@ -1,5 +1,5 @@
 """
-Runs our forward search with different discount factors on the same 100 maps.
+Runs our forward search with different discount factors on the same 100 maps
 
 Run from the repo root: python experiments/discount_experiment.py
 Outputs go to results/discount/.

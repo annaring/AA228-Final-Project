@@ -1,7 +1,7 @@
 """
-Search depth sweep (H = 1 to 5) on all 100 maps. Same idea as
-Mine_depth_experimentVS.py, which only uses 5 maps. Not used in the report
-since the results matched the 5-map sweep.
+Search depth sweep (H = 1 to 5) on all 100 maps
+Same as Mine_depth_experimentVS.py, but that only uses 5 maps
+Results not discussed in the report since the results matched the 5 map sweep
 
 Run from the repo root: python experiments/depth_sweep_100maps.py
 Outputs go to results/depth/100_maps/.
@@ -23,7 +23,7 @@ RESULTS = os.path.join(D.ROOT, "results", "depth", "100_maps")
 
 
 def sign_test_p(wins, losses):
-    """Two-sided sign test p-value (ties dropped)."""
+    """Two-sided sign test p-value (ties dropped)"""
     n = wins + losses
     if n == 0:
         return 1.0
