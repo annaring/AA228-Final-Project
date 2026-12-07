@@ -5,3 +5,6 @@ venv/
 .DS_Store
 .ipynb_checkpoints/
 .vscode/
+
+# QR code for the report (lives in Overleaf, not needed here)
+qr_code.png
