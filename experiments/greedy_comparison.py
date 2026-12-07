@@ -1,29 +1,8 @@
 """
-Greedy vs. forward search: runs both policies on the same maps and compares them.
+Greedy vs. our forward search on the same 100 maps.
 
-  forward_search  our policy: depth-3 forward search, gamma = 0.95
-                  (same as the main loop in final_project.py)
-  greedy          baseline: picks the action with the highest *immediate*
-                  expected reward (no lookahead). Ties are broken uniformly at
-                  random -- with first-index ties, greedy gets stuck walking back
-                  and forth between two mined blocks (it is identical to
-                  forward search with gamma = 0).
-
-The model (seed_creator, reward, get_possible_futures, ...) is loaded straight
-from final_project.py, so fixes made there are picked up automatically. Only
-the function definitions are loaded -- the simulation/animation code does NOT run.
-
-Maps use RNG seeds 0, 1, 2, ... (skipping seeds that crash seed_creator), the
-same scheme as optimalVSnonoptimal.py, so the maps match that experiment.
-
-Usage:
-    python greedy_comparison.py               # 100 maps
-    python greedy_comparison.py --maps 20
-
-Outputs:
-    results/greedy_comparison_runs.csv     one row per (map, policy) run
-    results/greedy_comparison_paired.csv   one row per map, both policies side by side
-    results/greedy_comparison.png          cumulative diamonds vs. blocks mined
+Run from the repo root: python experiments/greedy_comparison.py
+Outputs go to results/greedy_comparison/.
 """
 
 import argparse
@@ -49,14 +28,15 @@ POLICIES = ["forward_search", "greedy"]
 LABELS = {"forward_search": "Forward search (depth 3)", "greedy": "Greedy"}
 COLORS = {"forward_search": "#257de0", "greedy": "#f47230"}
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-RESULTS = os.path.join(HERE, "results")  # all outputs go here
+HERE = os.path.dirname(os.path.abspath(__file__))  # experiments/
+ROOT = os.path.dirname(HERE)                        # repo root
+RESULTS = os.path.join(ROOT, "results", "greedy_comparison")  # all outputs go here
 
 
 # ------------------------------------------------------------------ load model
 
-def load_model(path=os.path.join(HERE, "final_project.py")):
-    """Import only the imports + function definitions from final_project.py."""
+def load_model(path=os.path.join(ROOT, "final_project.py")):
+    """Loads just the functions from final_project.py (skips the animation)."""
     with open(path) as f:
         tree = ast.parse(f.read())
     keep = [n for n in tree.body
@@ -72,7 +52,7 @@ M = load_model()
 # ------------------------------------------------------------------ policies
 
 def action_value(a, state, H):
-    """Q(state, a) with H steps of lookahead (same as the nested loops in final_project.py)."""
+    """Q value of action a with H steps of lookahead."""
     R = M.reward(a, state)
     if H == 1:
         return R  # leaves: U = 0
@@ -83,7 +63,7 @@ def action_value(a, state, H):
 
 
 def forward_search(state, H):
-    """U(state) = max over available actions of Q(state, a)."""
+    """Best Q value over the available actions."""
     if H == 0 or state["durability"] <= 0:
         return 0
     return max((action_value(a, state, H) for a in M.get_avail_actions(state)), default=0)
@@ -106,7 +86,7 @@ CHOOSERS = {"forward_search": choose_forward_search, "greedy": choose_greedy}
 # ------------------------------------------------------------------ maps
 
 def make_maps(num_maps):
-    """RNG seeds 0, 1, 2, ...; seeds that hit seed_creator's edge bug are skipped."""
+    """Makes maps from seeds 0, 1, 2, ..., skipping seeds that crash seed_creator."""
     maps, skipped, rng_seed = [], 0, 0
     while len(maps) < num_maps:
         np.random.seed(rng_seed)
@@ -126,7 +106,7 @@ def make_maps(num_maps):
 # ------------------------------------------------------------------ simulation
 
 def run_episode(job):
-    """Run one episode of one policy on one map."""
+    """Runs one episode and returns the stats."""
     rng_seed, world, policy = job
     choose = CHOOSERS[policy]
     rng = np.random.default_rng(rng_seed)  # only used by greedy's tie-breaking
@@ -184,7 +164,7 @@ def mean_se(values):
 
 
 def sign_test_p(wins, losses):
-    """Exact two-sided sign test (ties dropped)."""
+    """Two-sided sign test p-value (ties dropped)."""
     n = wins + losses
     if n == 0:
         return 1.0

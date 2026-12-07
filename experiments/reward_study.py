@@ -190,8 +190,12 @@ def get_avail_actions(state):
     # will return an array with possible actions as numbers
     return avail_actions
 
-def reward(a,state):
+def reward(a,state,rewards):
+    rD, rS, rM = rewards
     # determine which block type will be mined if any
+    
+
+    
     x = state["xpos"]
     y = state["ypos"]
     if a == 0:
@@ -207,10 +211,10 @@ def reward(a,state):
     
         P_D = state["belief"][x,y,1]
         P_S = state["belief"][x,y,0]
-        R = 10*P_D+0*P_S   # REWARD FOR DIAMOND IS 10, 0 for STONE
+        R = rD*P_D+rS*P_S   # REWARD FOR DIAMOND IS 10, 0 for STONE
 
     else:
-        R = -0.1       # MOVING REWARD
+        R = rM       # MOVING REWARD
     return R
 
 def get_possible_futures(a,state):
@@ -293,13 +297,15 @@ def get_possible_futures(a,state):
     return possible_futures
 
 
-NUM_SEEDS = 100
-OUTPUT = Path(__file__).resolve().parent
-
-def simulate(world, random_policy, rng_seed):
+ROWS = COLUMNS = 16
+NUM_SEEDS = 10
+BASELINE = (10.0, 0.0, -0.1) # diamond, stone, movement (signed)
+OUTPUT = Path(__file__).resolve().parent.parent/'results'/'reward'
+OUTPUT.mkdir(parents=True, exist_ok=True)
+print("Saving results to:", OUTPUT, flush=True)
+def simulate(world, rewards):
     rows, columns = world.shape
     seed = world.copy()
-    rng = np.random.default_rng(rng_seed)
     diamonds = 0
     gamma = 0.95
     state = {"xpos":0,"ypos":0,"durability":100,"belief":initialize_belief(rows,columns),"probability":1.0}
@@ -310,59 +316,56 @@ def simulate(world, random_policy, rng_seed):
     while state["durability"]>0 and iter<rows*columns:
         iter+=1
 
-        if random_policy:
-            action = int(rng.choice(avail_actions))
-        else:
-            # determine optimal action with finite-horizon foward search
+        # determine optimal action with finite-horizon foward search
 
-            Qvals1 = []
+        Qvals1 = []
 
-            for a1 in avail_actions:
+        for a1 in avail_actions:
 
-                R1 = reward(a1,state)
-                possible_futures1 = get_possible_futures(a1,state)
-                sum1 = 0
-                for future1 in possible_futures1:
+            R1 = reward(a1,state,rewards)
+            possible_futures1 = get_possible_futures(a1,state)
+            sum1 = 0
+            for future1 in possible_futures1:
+                
+                ad1 = get_avail_actions(future1)
+                P1 = future1["probability"]
+                Qvals2 = []
+                for a2 in ad1:
+
+                    R2 = reward(a2,future1,rewards)
+                    possible_futures2 = get_possible_futures(a2,future1)
+                    sum2 = 0
+                    for future2 in possible_futures2:
+
+                        ad2 = get_avail_actions(future2)
+                        # define the probability of future2
+                        P2 = future2["probability"]
+                        Qvals3 = []
+
+                        for a3 in ad2:
+
+                            R3 = reward(a3,future2,rewards)
+                            Q3 = R3 # assume U is 0 at the leaves
+                            Qvals3.append(Q3)
+
+                        U2 = max(Qvals3,default=0) # default = 0 is for terminal branches
+                        # now I need to sum probabilities of the elements of future with cooresponding U values
+                        
+                        sum2 += P2*U2
+
+                    # use my sum to get Q for each action
+                    Q2 = R2+gamma*sum2    
+                    Qvals2.append(Q2)
+
+                # now get the max of all those Q vals
+                U1 = max(Qvals2,default=0)
+                sum1 += P1*U1
             
-                    ad1 = get_avail_actions(future1)
-                    P1 = future1["probability"]
-                    Qvals2 = []
-                    for a2 in ad1:
+            Q1 = R1+gamma*sum1
+            Qvals1.append(Q1)
 
-                        R2 = reward(a2,future1)
-                        possible_futures2 = get_possible_futures(a2,future1)
-                        sum2 = 0
-                        for future2 in possible_futures2:
-
-                            ad2 = get_avail_actions(future2)
-                            # define the probability of future2
-                            P2 = future2["probability"]
-                            Qvals3 = []
-
-                            for a3 in ad2:
-
-                                R3 = reward(a3,future2)
-                                Q3 = R3 # assume U is 0 at the leaves
-                                Qvals3.append(Q3)
-
-                            U2 = max(Qvals3,default=0) # default = 0 is for terminal branches
-                            # now I need to sum probabilities of the elements of future with cooresponding U values
-                    
-                            sum2 += P2*U2
-
-                        # use my sum to get Q for each action
-                        Q2 = R2+gamma*sum2    
-                        Qvals2.append(Q2)
-
-                    # now get the max of all those Q vals
-                    U1 = max(Qvals2,default=0)
-                    sum1 += P1*U1
-        
-                Q1 = R1+gamma*sum1
-                Qvals1.append(Q1)
-
-            # select the optimal action - the one with highest Q in the avialable actions
-            action =avail_actions[np.argmax(Qvals1)]
+        # select the optimal action - the one with highest Q in the avialable actions
+        action =avail_actions[np.argmax(Qvals1)]
 
 
     # ------------------------ Update the whole sim ------------------------
@@ -405,71 +408,55 @@ def simulate(world, random_policy, rng_seed):
     runtime = time.perf_counter()-start
     mined = 100-state['durability']
     available = int(np.count_nonzero(world==1))
-    return dict(diamonds=diamonds, available_diamonds=available,
-                recovery_pct=100*diamonds/available if available else float('nan'),
-                blocks_mined=mined, stone_mined=mined-diamonds, actions=iter,
-                move_actions=iter-mined, remaining_durability=state['durability'],
-                diamonds_per_block=diamonds/mined if mined else float('nan'),
-                runtime_s=runtime, runtime_per_action_s=runtime/iter if iter else float('nan'))
+    return dict(diamonds=diamonds, available_diamonds=available, recovery_pct=100*diamonds/available if available else 0, blocks_mined=mined, stone_mined=mined-diamonds, actions=iter, move_actions=iter-mined, remaining_durability=state['durability'], diamonds_per_block=diamonds/mined if mined else 0, runtime_s=runtime, runtime_per_action_s=runtime/iter if iter else 0)
 
 def main():
-    print('Saving results to:', OUTPUT, flush=True)
     worlds=[]
-    candidate=0
+    rng_seed=0
     while len(worlds)<NUM_SEEDS:
-        np.random.seed(candidate)
+        np.random.seed(rng_seed)
         try:
-            world=seed_creator(16,16)
+            world=seed_creator(ROWS,COLUMNS)
             if not np.isin(world,[0,1]).all():
                 raise ValueError('unresolved blob origins')
         except (IndexError, ValueError) as e:
-            print(f'Skipping RNG seed {candidate}: {e}',flush=True)
-            candidate+=1
+            print(f'Skipping RNG seed {rng_seed}: {e}',flush=True)
+            rng_seed+=1
             continue
         world[0,0]=-1
-        worlds.append((candidate,world))
-        candidate+=1
-    np.savez(OUTPUT/'random_comparison_worlds.npz', **{f'seed_{i}':w for i,w in worlds})
-    results={}
+        worlds.append((rng_seed,world))
+        rng_seed+=1
+    np.savez(OUTPUT/'reward_sweep_worlds.npz', **{f'seed_{i}':w for i,w in worlds})
+    settings=[('movement',v,(10.,0.,v)) for v in np.arange(3,-3.01,-.5)]
+    settings += [('diamond',v,(v,0.,-.1)) for v in np.arange(5,15.01,.5)]
+    settings += [('stone',v,(10.,v,-.1)) for v in np.arange(-1,5.01,.5)]
+    total=len(settings)*len(worlds)
     count=0
     start=time.perf_counter()
-    with open(OUTPUT/'random_comparison_runs.csv','w',newline='') as raw, open(OUTPUT/'random_comparison_summary.csv','w',newline='') as summary:
+    with open(OUTPUT/'reward_sweep_runs.csv','w',newline='') as raw, open(OUTPUT/'reward_sweep_summary.csv','w',newline='') as summary:
         rw=sw=None
-        for random_policy in (True,False):
-            policy='random' if random_policy else 'forward_search'
+        for sweep,value,rewards in settings:
             batch=[]
             for seed_id,world in worlds:
-                metrics=simulate(world,random_policy,seed_id+100000)
-                row=dict(policy=policy,rng_seed=seed_id,horizon=0 if random_policy else 3,**metrics)
+                metrics=simulate(world,rewards)
+                meta=dict(sweep=sweep,reward_value=value,diamond_reward=rewards[0],stone_reward=rewards[1],movement_reward=rewards[2],horizon=3)
+                row={**meta,'rng_seed':seed_id,**metrics}
                 if rw is None:
                     rw=csv.DictWriter(raw,fieldnames=list(row)); rw.writeheader()
-                rw.writerow(row); raw.flush()
-                batch.append(metrics)
-                results.setdefault(seed_id,{})[policy]=metrics
+                rw.writerow(row); raw.flush(); batch.append(metrics)
                 count+=1
-                eta=(time.perf_counter()-start)/count*(2*NUM_SEEDS-count)
-                print(f'[{count}/{2*NUM_SEEDS}] {policy} | seed {seed_id} | diamonds={metrics["diamonds"]} | actions={metrics["actions"]} | runtime={metrics["runtime_s"]:.4f}s | ETA={eta:.0f}s',flush=True)
-            result=dict(policy=policy,n=len(batch))
+                eta=(time.perf_counter()-start)/count*(total-count)
+                print(f'[{count}/{total}] {sweep}={value:+.1f} | seed {seed_id} | diamonds={metrics["diamonds"]} | actions={metrics["actions"]} | runtime={metrics["runtime_s"]:.3f}s | ETA={eta:.0f}s',flush=True)
+            result={**meta,'n':len(batch)}
             for key in batch[0]:
-                vals=np.array([b[key] for b in batch],dtype=float)
-                vals=vals[np.isfinite(vals)]
+                vals=[b[key] for b in batch]
                 for label,stat in [('mean',np.mean),('std',lambda x:np.std(x,ddof=1) if len(x)>1 else 0),('min',np.min),('max',np.max)]:
-                    result[f'{key}_{label}']=stat(vals) if len(vals) else float('nan')
+                    result[f'{key}_{label}']=stat(vals)
             if sw is None:
                 sw=csv.DictWriter(summary,fieldnames=list(result)); sw.writeheader()
             sw.writerow(result); summary.flush()
-            print(f'{policy}: mean diamonds={result["diamonds_mean"]:.2f}, recovery={result["recovery_pct_mean"]:.2f}%, runtime={result["runtime_s_mean"]:.4f}s',flush=True)
-    with open(OUTPUT/'random_comparison_paired.csv','w',newline='') as f:
-        writer=None
-        for seed_id,pair in results.items():
-            row={'rng_seed':seed_id}
-            for policy,metrics in pair.items():
-                row.update({f'{policy}_{k}':v for k,v in metrics.items()})
-            row['diamond_improvement']=pair['forward_search']['diamonds']-pair['random']['diamonds']
-            if writer is None:
-                writer=csv.DictWriter(f,fieldnames=list(row)); writer.writeheader()
-            writer.writerow(row)
-    print(f'Finished {count} simulations in {time.perf_counter()-start:.1f}s. Results: {OUTPUT}')
+            print(f'  Mean diamonds: {result["diamonds_mean"]:.2f} | mean runtime: {result["runtime_s_mean"]:.3f}s',flush=True)
+    print(f'Finished {count} simulations in {time.perf_counter()-start:.1f}s')
 
 if __name__=='__main__':
     main()

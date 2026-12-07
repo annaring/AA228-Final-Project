@@ -1,20 +1,8 @@
 """
-Discount factor experiment: runs the forward-search miner with different
-discount factors (gamma) on the same set of maps and compares the results.
+Runs our forward search with different discount factors on the same 100 maps.
 
-The model (seed_creator, reward, get_possible_futures, ...) is loaded straight
-from final_project.py, so any fix made there is picked up here automatically.
-Only the function definitions are loaded -- the simulation/animation code at the
-bottom of final_project.py does NOT run.
-
-Usage:
-    python discount_experiment.py                         # defaults below
-    python discount_experiment.py --maps 50 --depth 3
-    python discount_experiment.py --gammas 0 0.5 0.9 0.99
-
-Outputs:
-    discount_results.csv   one row per (map, gamma) run
-    discount_results.png   % of available diamonds found vs gamma (mean over maps)
+Run from the repo root: python experiments/discount_experiment.py
+Outputs go to results/discount/.
 """
 
 import argparse
@@ -35,13 +23,17 @@ COLUMNS = 16
 INITIAL_DURABILITY = 100
 DEFAULT_GAMMAS = [0.0, 0.5, 0.8, 0.9, 0.95, 0.99]
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))  # experiments/
+ROOT = os.path.dirname(HERE)                        # repo root
 
 
 # ------------------------------------------------------------------ load model
 
-def load_model(path=os.path.join(HERE, "final_project.py")):
-    """Import only the imports + function definitions from final_project.py."""
+RESULTS = os.path.join(ROOT, "results", "discount")  # all outputs go here
+
+
+def load_model(path=os.path.join(ROOT, "final_project.py")):
+    """Loads just the functions from final_project.py (skips the animation)."""
     with open(path) as f:
         tree = ast.parse(f.read())
     keep = [n for n in tree.body
@@ -57,7 +49,7 @@ M = load_model()
 # ------------------------------------------------------------------ planning
 
 def action_value(a, state, H, gamma):
-    """Q(state, a) with H steps of lookahead (same as the nested loops in final_project.py)."""
+    """Q value of action a with H steps of lookahead."""
     R = M.reward(a, state)
     if H == 1:
         return R  # leaves: U = 0
@@ -68,7 +60,7 @@ def action_value(a, state, H, gamma):
 
 
 def forward_search(state, H, gamma):
-    """U(state) = max over available actions of Q(state, a)."""
+    """Best Q value over the available actions."""
     if H == 0 or state["durability"] <= 0:
         return 0
     return max((action_value(a, state, H, gamma) for a in M.get_avail_actions(state)),
@@ -78,11 +70,7 @@ def forward_search(state, H, gamma):
 # ------------------------------------------------------------------ maps
 
 def make_maps(num_maps):
-    """
-    Generate maps from RNG seeds 0, 1, 2, ... -- the same scheme as
-    Mine_depth_experimentVS.py, so map IDs match across experiments.
-    Seeds that hit the generator's edge bug are skipped.
-    """
+    """Makes maps from seeds 0, 1, 2, ..., skipping seeds that crash seed_creator."""
     maps = []
     seed_id = 0
     while len(maps) < num_maps:
@@ -101,7 +89,7 @@ def make_maps(num_maps):
 # ------------------------------------------------------------------ simulation
 
 def run_episode(job):
-    """Run one full episode on one map with one gamma. Returns a results dict."""
+    """Runs one episode and returns the stats."""
     seed_id, original_map, gamma, depth = job
     seed = original_map.copy()
     state = {"xpos": 0, "ypos": 0, "durability": INITIAL_DURABILITY,
@@ -210,7 +198,7 @@ def plot(summary, depth, num_maps, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--maps", type=int, default=20, help="number of maps (default 20)")
+    parser.add_argument("--maps", type=int, default=100, help="number of maps (default 100)")
     parser.add_argument("--depth", type=int, default=3, help="search depth (default 3)")
     parser.add_argument("--gammas", type=float, nargs="+", default=DEFAULT_GAMMAS)
     parser.add_argument("--workers", type=int, default=os.cpu_count(),
@@ -233,7 +221,8 @@ def main():
                   flush=True)
     print(f"done in {time.perf_counter() - start:.0f}s")
 
-    csv_path = os.path.join(HERE, "discount_results.csv")
+    os.makedirs(RESULTS, exist_ok=True)
+    csv_path = os.path.join(RESULTS, "discount_results.csv")
     with open(csv_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(results[0]))
         writer.writeheader()
@@ -241,7 +230,7 @@ def main():
     print("saved results to", csv_path)
 
     summary = summarize(results, args.gammas)
-    plot(summary, args.depth, len(maps), os.path.join(HERE, "discount_results.png"))
+    plot(summary, args.depth, len(maps), os.path.join(RESULTS, "discount_results.png"))
 
 
 if __name__ == "__main__":

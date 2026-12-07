@@ -1,6 +1,7 @@
 import csv
 import time
 from pathlib import Path
+
 import numpy as np
 import copy
 from itertools import product
@@ -190,12 +191,8 @@ def get_avail_actions(state):
     # will return an array with possible actions as numbers
     return avail_actions
 
-def reward(a,state,rewards):
-    rD, rS, rM = rewards
+def reward(a,state):
     # determine which block type will be mined if any
-    
-
-    
     x = state["xpos"]
     y = state["ypos"]
     if a == 0:
@@ -211,11 +208,26 @@ def reward(a,state,rewards):
     
         P_D = state["belief"][x,y,1]
         P_S = state["belief"][x,y,0]
-        R = rD*P_D+rS*P_S   # REWARD FOR DIAMOND IS 10, 0 for STONE
+        R = 10*P_D+0*P_S   # REWARD FOR DIAMOND IS 10, 0 for STONE
 
     else:
-        R = rM       # MOVING REWARD
+        R = -0.1       # MOVING REWARD
     return R
+
+# -------------- CHAT GENERATED --------------- 
+def initialize_optimal_belief(seed):
+    rows, columns = seed.shape
+    belief_state = np.zeros((rows,columns,3))
+    for i in range(rows):
+        for j in range(columns):
+            if seed[i,j] == 0:
+                belief_state[i,j,:] = [1,0,0]
+            elif seed[i,j] == 1:
+                belief_state[i,j,:] = [0,1,0]
+            elif seed[i,j] == -1:
+                belief_state[i,j,:] = [0,0,1]
+    return belief_state
+# ---------------------------------------------
 
 def get_possible_futures(a,state):
 
@@ -297,21 +309,26 @@ def get_possible_futures(a,state):
     return possible_futures
 
 
-ROWS = COLUMNS = 16
-NUM_SEEDS = 10
-BASELINE = (10.0, 0.0, -0.1) # diamond, stone, movement (signed)
-OUTPUT = Path(__file__).resolve().parent
-print("Saving results to:", OUTPUT, flush=True)
-def simulate(world, rewards):
+# Experiment settings
+rows = 16
+columns = 16
+gamma = 0.95
+num_seeds = 100
+initial_durability = 100
+progress_every = 25
+
+def run_simulation(world, optimal, progress=True):
+    start = time.perf_counter()
     rows, columns = world.shape
     seed = world.copy()
+    seed[0,0] = -1
+    available = int(np.count_nonzero(seed == 1))
     diamonds = 0
-    gamma = 0.95
-    state = {"xpos":0,"ypos":0,"durability":100,"belief":initialize_belief(rows,columns),"probability":1.0}
+    belief = initialize_optimal_belief(seed) if optimal else initialize_belief(rows,columns)
+    state = {"xpos": 0, "ypos": 0, "durability": initial_durability, "belief": belief, "probability": 1.0}
     state = update_belief(state,seed)
     avail_actions = get_avail_actions(state)
     iter = 0
-    start = time.perf_counter()
     while state["durability"]>0 and iter<rows*columns:
         iter+=1
 
@@ -321,17 +338,17 @@ def simulate(world, rewards):
 
         for a1 in avail_actions:
 
-            R1 = reward(a1,state,rewards)
+            R1 = reward(a1,state)
             possible_futures1 = get_possible_futures(a1,state)
             sum1 = 0
             for future1 in possible_futures1:
-                
+            
                 ad1 = get_avail_actions(future1)
                 P1 = future1["probability"]
                 Qvals2 = []
                 for a2 in ad1:
 
-                    R2 = reward(a2,future1,rewards)
+                    R2 = reward(a2,future1)
                     possible_futures2 = get_possible_futures(a2,future1)
                     sum2 = 0
                     for future2 in possible_futures2:
@@ -343,13 +360,13 @@ def simulate(world, rewards):
 
                         for a3 in ad2:
 
-                            R3 = reward(a3,future2,rewards)
-                            Q3 = R3 # assume U is 0 at the leaves
+                            R3 = reward(a3,future2)
+                            Q3 = R3 # terminal horizon H=3
                             Qvals3.append(Q3)
 
                         U2 = max(Qvals3,default=0) # default = 0 is for terminal branches
                         # now I need to sum probabilities of the elements of future with cooresponding U values
-                        
+                    
                         sum2 += P2*U2
 
                     # use my sum to get Q for each action
@@ -359,7 +376,7 @@ def simulate(world, rewards):
                 # now get the max of all those Q vals
                 U1 = max(Qvals2,default=0)
                 sum1 += P1*U1
-            
+        
             Q1 = R1+gamma*sum1
             Qvals1.append(Q1)
 
@@ -403,60 +420,68 @@ def simulate(world, rewards):
         # avail actions starts my loop above
         avail_actions = get_avail_actions(state)
 
+        if progress and iter % progress_every == 0:
+            print(f"  Action {iter} | Diamonds {diamonds} | Durability {state['durability']} | {time.perf_counter()-start:.2f}s", flush=True)
+    elapsed = time.perf_counter()-start
+    mined = initial_durability-state["durability"]
+    return dict(diamonds=diamonds, available_diamonds=available, blocks_mined=mined, actions=iter, move_actions=iter-mined, durability_remaining=state["durability"], runtime_s=elapsed, diamonds_per_block=diamonds/mined if mined else 0, recovery_pct=100*diamonds/available if available else float('nan'), runtime_per_action_s=elapsed/iter if iter else 0, blocks_per_diamond=mined/diamonds if diamonds else float('nan'))
 
-    runtime = time.perf_counter()-start
-    mined = 100-state['durability']
-    available = int(np.count_nonzero(world==1))
-    return dict(diamonds=diamonds, available_diamonds=available, recovery_pct=100*diamonds/available if available else 0, blocks_mined=mined, stone_mined=mined-diamonds, actions=iter, move_actions=iter-mined, remaining_durability=state['durability'], diamonds_per_block=diamonds/mined if mined else 0, runtime_s=runtime, runtime_per_action_s=runtime/iter if iter else 0)
+def write_csv(path, records):
+    if records:
+        with open(path, 'w', newline='') as f:
+            writer = csv.DictWriter(f, fieldnames=list(records[0]))
+            writer.writeheader()
+            writer.writerows(records)
 
 def main():
-    worlds=[]
-    rng_seed=0
-    while len(worlds)<NUM_SEEDS:
-        np.random.seed(rng_seed)
+    records, pairs = [], []
+    rng_seed = 0
+    skipped = 0
+    start = time.perf_counter()
+    folder = Path(__file__).resolve().parent.parent/'results'/'oracle_comparison'
+    folder.mkdir(parents=True, exist_ok=True)
+    while len(pairs) < num_seeds:
+        candidate = rng_seed
+        rng_seed += 1
+        np.random.seed(candidate)
         try:
-            world=seed_creator(ROWS,COLUMNS)
-            if not np.isin(world,[0,1]).all():
-                raise ValueError('unresolved blob origins')
-        except (IndexError, ValueError) as e:
-            print(f'Skipping RNG seed {rng_seed}: {e}',flush=True)
-            rng_seed+=1
+            world = seed_creator(rows,columns)
+        except IndexError:
+            skipped += 1
+            print(f"Skipping RNG seed {candidate}: generator boundary error", flush=True)
             continue
-        world[0,0]=-1
-        worlds.append((rng_seed,world))
-        rng_seed+=1
-    np.savez(OUTPUT/'reward_sweep_worlds.npz', **{f'seed_{i}':w for i,w in worlds})
-    settings=[('movement',v,(10.,0.,v)) for v in np.arange(3,-3.01,-.5)]
-    settings += [('diamond',v,(v,0.,-.1)) for v in np.arange(5,15.01,.5)]
-    settings += [('stone',v,(10.,v,-.1)) for v in np.arange(-1,5.01,.5)]
-    total=len(settings)*len(worlds)
-    count=0
-    start=time.perf_counter()
-    with open(OUTPUT/'reward_sweep_runs.csv','w',newline='') as raw, open(OUTPUT/'reward_sweep_summary.csv','w',newline='') as summary:
-        rw=sw=None
-        for sweep,value,rewards in settings:
-            batch=[]
-            for seed_id,world in worlds:
-                metrics=simulate(world,rewards)
-                meta=dict(sweep=sweep,reward_value=value,diamond_reward=rewards[0],stone_reward=rewards[1],movement_reward=rewards[2],horizon=3)
-                row={**meta,'rng_seed':seed_id,**metrics}
-                if rw is None:
-                    rw=csv.DictWriter(raw,fieldnames=list(row)); rw.writeheader()
-                rw.writerow(row); raw.flush(); batch.append(metrics)
-                count+=1
-                eta=(time.perf_counter()-start)/count*(total-count)
-                print(f'[{count}/{total}] {sweep}={value:+.1f} | seed {seed_id} | diamonds={metrics["diamonds"]} | actions={metrics["actions"]} | runtime={metrics["runtime_s"]:.3f}s | ETA={eta:.0f}s',flush=True)
-            result={**meta,'n':len(batch)}
-            for key in batch[0]:
-                vals=[b[key] for b in batch]
-                for label,stat in [('mean',np.mean),('std',lambda x:np.std(x,ddof=1) if len(x)>1 else 0),('min',np.min),('max',np.max)]:
-                    result[f'{key}_{label}']=stat(vals)
-            if sw is None:
-                sw=csv.DictWriter(summary,fieldnames=list(result)); sw.writeheader()
-            sw.writerow(result); summary.flush()
-            print(f'  Mean diamonds: {result["diamonds_mean"]:.2f} | mean runtime: {result["runtime_s_mean"]:.3f}s',flush=True)
-    print(f'Finished {count} simulations in {time.perf_counter()-start:.1f}s')
+        if not np.isin(world,[0,1]).all():
+            skipped += 1
+            print(f"Skipping RNG seed {candidate}: unresolved blob origins", flush=True)
+            continue
+        pair = {"world":len(pairs)+1,"rng_seed":candidate}
+        for optimal in (True,False):
+            print(f"Run {len(records)+1}/{2*num_seeds} | World {len(pairs)+1}/{num_seeds} | RNG seed {candidate} | H=3 | optimal={optimal}",flush=True)
+            result = run_simulation(world,optimal)
+            records.append({"world":len(pairs)+1,"rng_seed":candidate,"H":3,"optimal":optimal,**result})
+            prefix = 'oracle_' if optimal else 'pomdp_'
+            pair.update({prefix+k:v for k,v in result.items()})
+            write_csv(folder/'oracle_comparison_runs.csv',records)
+            print(f"  Finished: {result['diamonds']} diamonds / {result['available_diamonds']} available | {result['runtime_s']:.3f}s",flush=True)
+        pair['oracle_minus_pomdp_diamonds'] = pair['oracle_diamonds']-pair['pomdp_diamonds']
+        pairs.append(pair)
+        write_csv(folder/'oracle_comparison_paired.csv',pairs)
+        summary=[]
+        for optimal in (True,False):
+            group=[r for r in records if r['optimal']==optimal]
+            for metric in result:
+                values=np.array([r[metric] for r in group],dtype=float)
+                values=values[np.isfinite(values)]
+                summary.append(dict(optimal=optimal,H=3,metric=metric,n=len(values),mean=np.mean(values) if len(values) else float('nan'),std=np.std(values,ddof=1) if len(values)>1 else float('nan'),minimum=min(values) if len(values) else float('nan'),maximum=max(values) if len(values) else float('nan')))
+        write_csv(folder/'oracle_comparison_summary.csv',summary)
+        elapsed=time.perf_counter()-start
+        print(f"Completed {len(pairs)}/{num_seeds} pairs | elapsed {elapsed:.1f}s | estimated remaining {elapsed/len(pairs)*(num_seeds-len(pairs)):.1f}s",flush=True)
+    print('\nFINAL AVERAGES (sample standard deviations in summary CSV)')
+    for r in summary:
+        print(f"optimal={str(r['optimal']):5} | {r['metric']:25} | mean={r['mean']:.4f} | std={r['std']:.4f}")
+    print(f"Mean paired diamond difference (oracle - POMDP): {np.mean([p['oracle_minus_pomdp_diamonds'] for p in pairs]):.3f}")
+    print(f"Skipped generator seeds: {skipped} | Total elapsed: {time.perf_counter()-start:.2f}s")
 
-if __name__=='__main__':
+if __name__ == '__main__':
     main()
 

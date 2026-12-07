@@ -309,6 +309,7 @@ def get_possible_futures(a,state):
 # ------------------------------------------------------ Experiment ------------------------------------------------------
 import time
 import csv
+import os
 
 rows = 16
 columns = 16
@@ -370,7 +371,10 @@ def main():
     results = []
     candidate = 0
     print(f"Starting {num_seeds*len(horizons)} runs | Oracle={optimal}", flush=True)
-    with open("depth_results.csv", "w", newline="") as f:
+    out_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "results", "depth", "5_maps")
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "depth_results.csv"), "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["seed", "available_diamonds", "H", "diamonds", "actions", "blocks_mined", "runtime_seconds"])
         for n in range(num_seeds):

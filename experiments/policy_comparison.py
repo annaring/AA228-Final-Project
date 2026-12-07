@@ -1,34 +1,9 @@
 """
-Policy comparison: runs every policy on the same maps and produces the figure
-and table for the Policy Comparison section of the report.
+Compares random, greedy, our forward search, and fully observable forward search
+on the same 100 maps. Makes the table and figures for the report.
 
-Policies (all start at (0, 0) with durability 100):
-  random          uniformly random legal action (same as randomPOLICYtest.py)
-  greedy          action with the highest *immediate* expected reward, no
-                  lookahead; ties broken uniformly at random
-  forward_search  OURS: depth-3 forward search over the belief, gamma = 0.95
-                  (same as final_project.py)
-  fully_observable  same depth-3 search, but the belief is the TRUE map
-                  (same as optimalVSnonoptimal.py with optimal=True)
-
-The total number of diamonds on each map is reported as an upper bound
-(no policy can collect more), instead of a separate "perfect" policy.
-
-The model (seed_creator, reward, get_possible_futures, ...) is loaded straight
-from final_project.py; only its function definitions run (no animation).
-Maps use RNG seeds 0, 1, 2, ... (skipping seeds that crash seed_creator) --
-the same maps as every other experiment script.
-
-Usage:
-    python policy_comparison.py               # 100 maps
-    python policy_comparison.py --maps 20
-
-Outputs:
-    results/policy_comparison_runs.csv    one row per (map, policy) run
-    results/policy_comparison_table.tex   LaTeX table (needs booktabs + float packages)
-    results/policy_comparison.png / .pdf  (a) diamonds vs blocks mined, (b) % found per map
-    results/policy_curves.pdf / .png      panel (a) alone, sized for one paper column
-    results/policy_recovery.pdf / .png    panel (b) alone, sized for one paper column
+Run from the repo root: python experiments/policy_comparison.py
+Outputs go to results/policy_comparison/.
 """
 
 import argparse
@@ -80,14 +55,15 @@ INK, INK_2, GRID, AXIS = "#191919", "#666666", "#e5e5e5", "#999999"
 # use "times" if your template is in Times (e.g. IEEE). Both ship with matplotlib.
 PAPER_FONT = "cm"
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-RESULTS = os.path.join(HERE, "results")  # all outputs go here
+HERE = os.path.dirname(os.path.abspath(__file__))  # experiments/
+ROOT = os.path.dirname(HERE)                        # repo root
+RESULTS = os.path.join(ROOT, "results", "policy_comparison")  # all outputs go here
 
 
 # ------------------------------------------------------------------ load model
 
-def load_model(path=os.path.join(HERE, "final_project.py")):
-    """Import only the imports + function definitions from final_project.py."""
+def load_model(path=os.path.join(ROOT, "final_project.py")):
+    """Loads just the functions from final_project.py (skips the animation)."""
     with open(path) as f:
         tree = ast.parse(f.read())
     keep = [n for n in tree.body
@@ -101,7 +77,7 @@ M = load_model()
 
 
 def true_belief(world):
-    """Belief that puts probability 1 on the true contents (used by the fully observable policy)."""
+    """Belief that knows the true map."""
     belief = np.zeros((*world.shape, 3))
     belief[world == 0] = [1, 0, 0]
     belief[world == 1] = [0, 1, 0]
@@ -112,7 +88,7 @@ def true_belief(world):
 # ------------------------------------------------------------------ forward search
 
 def action_value(a, state, H):
-    """Q(state, a) with H steps of lookahead (same as the nested loops in final_project.py)."""
+    """Q value of action a with H steps of lookahead."""
     R = M.reward(a, state)
     if H == 1:
         return R  # leaves: U = 0
@@ -123,7 +99,7 @@ def action_value(a, state, H):
 
 
 def forward_search(state, H):
-    """U(state) = max over available actions of Q(state, a)."""
+    """Best Q value over the available actions."""
     if H == 0 or state["durability"] <= 0:
         return 0
     return max((action_value(a, state, H) for a in M.get_avail_actions(state)), default=0)
@@ -158,7 +134,7 @@ CHOOSERS = {
 # ------------------------------------------------------------------ maps
 
 def make_maps(num_maps):
-    """RNG seeds 0, 1, 2, ...; seeds that hit seed_creator's edge bug are skipped."""
+    """Makes maps from seeds 0, 1, 2, ..., skipping seeds that crash seed_creator."""
     maps, skipped, rng_seed = [], 0, 0
     while len(maps) < num_maps:
         np.random.seed(rng_seed)
@@ -178,7 +154,7 @@ def make_maps(num_maps):
 # ------------------------------------------------------------------ simulation
 
 def run_episode(job):
-    """Run one episode of one policy on one map."""
+    """Runs one episode and returns the stats."""
     rng_seed, world, policy = job
     choose = CHOOSERS[policy]
     # RNG for random tie-breaks / random actions; random uses the same offset
@@ -243,7 +219,7 @@ def mean_se(values):
 
 
 def sign_test_p(wins, losses):
-    """Exact two-sided sign test (ties dropped)."""
+    """Two-sided sign test p-value (ties dropped)."""
     n = wins + losses
     if n == 0:
         return 1.0
@@ -305,9 +281,7 @@ def latex_p(p):
 
 
 def write_latex(summary, n_maps, path):
-    """Single-column table for a two-column paper: exactly one column wide, so [H]
-    (needs \\usepackage{float}) can place it right where it is in the text.
-    Also needs \\usepackage{booktabs}."""
+    """Writes the results table as LaTeX."""
     lines = [
         r"\begin{table}[H]",
         r"  \centering",
@@ -349,7 +323,7 @@ def style(ax):
 
 
 def set_paper_font():
-    """Use the same font as the LaTeX document for all figure text and numbers."""
+    """Uses the LaTeX font in the figures."""
     if PAPER_FONT == "times":
         plt.rcParams.update({"font.family": "STIXGeneral", "mathtext.fontset": "stix"})
     else:
@@ -433,9 +407,7 @@ def plot(results, n_maps, path_png, total):
 
 
 def plot_column(results, total, out_dir):
-    """The same two panels as plot(), but as two separate figures sized for ONE
-    column of a two-column paper (3.4 in wide, 8 pt text), so each can float
-    right where it is referenced."""
+    """Same plots as plot(), but sized for one column of the paper."""
     set_paper_font()
     plt.rcParams.update({"font.size": 8})
     width = 3.4  # inches, typical column width
